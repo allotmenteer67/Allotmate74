@@ -1,4 +1,6 @@
-const CACHE = 'my-plot-shell-v5';
+const CACHE = 'my-plot-shell-v6';
+// Lettering (Google Fonts) kept in its own store, so an app update doesn't throw it away.
+const FONT_CACHE = 'my-plot-fonts-v1';
 // The header's own logo (apple-mark.png) and the three manifest/home-screen icons were missing
 // from this list. The fetch handler below does cache everything it's asked for as it's used, so
 // these could still end up saved eventually - but only once something has actually requested them
@@ -19,7 +21,7 @@ self.addEventListener('install', (e) => {
 
 self.addEventListener('activate', (e) => {
   e.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== FONT_CACHE).map((k) => caches.delete(k))))
   );
   self.clients.claim();
 });
@@ -34,6 +36,22 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
   const url = new URL(e.request.url);
+
+  // Google Fonts: answer from the saved copy when there is one (no waiting on a weak signal),
+  // refreshing it in the background; the first time, fetch and save it. Lettering then shows
+  // offline too, instead of falling back to the phone's standard font.
+  if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') {
+    e.respondWith(caches.open(FONT_CACHE).then((c) => c.match(e.request).then((hit) => {
+      const net = fetch(e.request).then((res) => {
+        if (res && (res.ok || res.type === 'opaque')) c.put(e.request, res.clone());
+        return res;
+      }).catch(() => null);
+      if (hit) { e.waitUntil(net); return hit; }
+      return net.then((res) => res || Response.error());
+    })));
+    return;
+  }
+
   if (url.origin !== self.location.origin) return;
 
   const isNav = e.request.mode === 'navigate';

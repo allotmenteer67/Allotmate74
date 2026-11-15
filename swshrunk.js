@@ -1,4 +1,5 @@
-const CACHE = 'my-plot-shell-v5';
+const CACHE = 'my-plot-shell-v6';
+const FONT_CACHE = 'my-plot-fonts-v1';
 // The header's own logo (apple-mark.png) and the three manifest/home-screen icons were missing
 // from this list. The fetch handler below does cache everything it's asked for as it's used, so
 // these could still end up saved eventually - but only once something has actually requested them
@@ -17,7 +18,7 @@ self.skipWaiting();
 });
 self.addEventListener('activate', (e) => {
 e.waitUntil(
-caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== FONT_CACHE).map((k) => caches.delete(k))))
 );
 self.clients.claim();
 });
@@ -31,6 +32,17 @@ self.clients.claim();
 self.addEventListener('fetch', (e) => {
 if (e.request.method !== 'GET') return;
 const url = new URL(e.request.url);
+if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') {
+e.respondWith(caches.open(FONT_CACHE).then((c) => c.match(e.request).then((hit) => {
+const net = fetch(e.request).then((res) => {
+if (res && (res.ok || res.type === 'opaque')) c.put(e.request, res.clone());
+return res;
+}).catch(() => null);
+if (hit) { e.waitUntil(net); return hit; }
+return net.then((res) => res || Response.error());
+})));
+return;
+}
 if (url.origin !== self.location.origin) return;
 const isNav = e.request.mode === 'navigate';
 // Launching the app is always answered from the one './index.html' entry (see below), so the

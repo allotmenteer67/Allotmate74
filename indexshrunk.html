@@ -8,8 +8,34 @@
 <link rel="apple-touch-icon" href="./apple-touch-icon.png">
 <meta name="theme-color" content="#3F6644">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Zilla+Slab:wght@500;600;700&family=Karla:wght@400;500;700&display=swap" rel="stylesheet">
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<!-- Non-blocking: on a weak signal a normal stylesheet link holds the whole screen blank until
+     Google answers or gives up. Loading it as "print" and switching to "all" once it arrives lets the
+     app draw straight away in ordinary lettering and swap to these fonts a moment later. sw.js keeps
+     a copy, so after the first time they're there even with no signal. -->
+<link href="https://fonts.googleapis.com/css2?family=Zilla+Slab:wght@500;600;700&family=Karla:wght@400;500;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<script>
+// The sharing library (supabase-js) used to be a plain script tag here, which on a weak signal held
+// the whole app blank until jsDelivr answered or gave up (airplane mode was fine only because the
+// request failed instantly). It's now fetched in the background, only when sharing needs it, with
+// a time limit - connectSync() waits for it; nothing else does.
+window.loadSupabaseLib = (function(){
+  let pending = null;
+  return function(){
+    if(window.supabase) return Promise.resolve(window.supabase);
+    if(pending) return pending;
+    pending = new Promise(function(resolve, reject){
+      const s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
+      s.async = true;
+      const timer = setTimeout(function(){ pending = null; reject(new Error('timed out')); }, 20000);
+      s.onload = function(){ clearTimeout(timer); if(window.supabase) resolve(window.supabase); else { pending = null; reject(new Error('missing')); } };
+      s.onerror = function(){ clearTimeout(timer); pending = null; s.remove(); reject(new Error('failed')); };
+      document.head.appendChild(s);
+    });
+    return pending;
+  };
+})();
+</script>
 <style>
 :root{
 --paper:#EDEFE2; --paper-dark:#E2E4D2; --card:#F6F7EE; --ink:#2B2A22; --soil:#4A3728;
@@ -882,7 +908,7 @@ const DB_NAME='plotbook4', DB_VERSION=6; let db;
 // Bumped by hand on each delivered build so Setup can show which one is actually running -
 // there's no build pipeline here to generate this automatically. Format: the date it was put
 // together, plus a same-day counter for more than one delivery in a day.
-const APP_VERSION = '2026.11.10.1';
+const APP_VERSION = '2026.11.15.1';
 // Shared sync backend, set up once by the app's own developer - not something any user of the
 // app ever needs to see or enter. Every "Turn on sharing" tap connects here automatically.
 const SHARED_SYNC_URL = 'https://yhlmrarektsjrfardrkc.supabase.co';
@@ -11005,7 +11031,7 @@ const isGenuinelyNew = previousCode !== code;
 // The sharing library comes from a CDN script tag, so it simply isn't there if that failed to
 // load (offline on first open, a blocked or flaky connection). Say so plainly rather than
 // letting it fail deeper down as an unexplained TypeError.
-if(!window.supabase) throw new Error("Couldn't load the sharing service — check your connection and try again.");
+if(!window.supabase){ try{ await window.loadSupabaseLib(); }catch(e){ throw new Error("Couldn't load the sharing service — check your connection and try again."); } }
 // Reuse the existing client rather than creating a fresh one every reconnect - the url/key never
 // change, they're baked-in constants, and creating a new instance each time meant a channel
 // created by an earlier instance could no longer be cleanly removed by a later one, silently
@@ -13206,14 +13232,14 @@ if(navigator.onLine) checkAutoBackup();
 setTimeout(()=>bugidSendWaiting(), 1500);
 if('serviceWorker' in navigator){ navigator.serviceWorker.register('./sw.js').catch(()=>{}); }
 checkInviteLink();
-if(STATE.settings.syncCode && STATE.settings.syncUrl && STATE.settings.syncKey && navigator.onLine && window.supabase){
+if(STATE.settings.syncCode && STATE.settings.syncUrl && STATE.settings.syncKey && navigator.onLine){
 connectSync(STATE.settings.syncUrl, STATE.settings.syncKey, STATE.settings.syncCode).catch(()=>{});
 }
 window.addEventListener('online', ()=>{
 // supa staying non-null doesn't mean the connection survived going offline - the underlying
 // websocket dies regardless, so always re-establish properly rather than only doing so when
 // supa happens to be null (which, in practice, it almost never genuinely is by this point)
-if(STATE.settings.syncCode && STATE.settings.syncUrl && STATE.settings.syncKey && window.supabase){
+if(STATE.settings.syncCode && STATE.settings.syncUrl && STATE.settings.syncKey){
 connectSync(STATE.settings.syncUrl, STATE.settings.syncKey, STATE.settings.syncCode).catch(()=>{});
 }
 checkAutoBackup();
