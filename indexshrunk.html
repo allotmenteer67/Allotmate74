@@ -110,6 +110,12 @@ font-size:15px; font-weight:700; color:var(--soil); overflow:hidden; touch-actio
 .cut-hole{position:absolute; border:1.5px dotted var(--slate); pointer-events:none; z-index:3;}
 .cloche-over{position:absolute; border:2px dashed #435760; background:rgba(206,224,233,0.62); z-index:4; display:flex; align-items:center; justify-content:center; font-size:13px; color:#2B3A40; text-align:center; cursor:pointer; overflow:hidden; border-radius:3px;}
 .mapObj.type-greenhouse,.mapObj.type-polytunnel,.mapObj.type-cloche{background:#EAF2F1; border-color:var(--slate);}
+  /* A cloche open to the soil is drawn faintly with its name in a small tag in the corner, so the crops under it show through. */
+  .mapObj.type-cloche.open{justify-content:flex-start; align-items:flex-start;}
+  .mapObj.type-cloche.open .icon{display:none;}
+  .mapObj.type-cloche.open .lbl, .cloche-over.open .cloche-tag{background:rgba(255,255,255,0.88); border:1px solid #435760; border-radius:6px; padding:0 5px; margin:2px; font-size:11px; line-height:16px; white-space:nowrap;}
+  .cloche-over.open{align-items:flex-end; justify-content:flex-start;}   /* tag bottom-left, clear of the crop's own name */
+  .vr-cl svg{width:14px; height:14px; vertical-align:-2px; margin-left:4px;}
 .mapObj.type-shed{background:#EFE7DA; border-color:var(--soil);}
 .mapObj.type-fence{background:repeating-linear-gradient(45deg, #EFE7DA, #EFE7DA 4px, #E4DCC8 4px, #E4DCC8 8px); border-color:var(--soil);}
 .mapObj.type-container{background:#EFE7DA; border-color:var(--soil);}
@@ -908,7 +914,7 @@ const DB_NAME='plotbook4', DB_VERSION=6; let db;
 // Bumped by hand on each delivered build so Setup can show which one is actually running -
 // there's no build pipeline here to generate this automatically. Format: the date it was put
 // together, plus a same-day counter for more than one delivery in a day.
-const APP_VERSION = '2026.11.15.1';
+const APP_VERSION = '2026.11.18.1';
 // Shared sync backend, set up once by the app's own developer - not something any user of the
 // app ever needs to see or enter. Every "Turn on sharing" tap connects here automatically.
 const SHARED_SYNC_URL = 'https://yhlmrarektsjrfardrkc.supabase.co';
@@ -1145,8 +1151,10 @@ function hDate(h){ return (h && h.harvestDate) || ''; }
 function historyEntryFor(crop, p){
 const entry = {id:uid(), family:crop?crop.family:'Other', cropName:crop?crop.name:'Something', clearedDate:todayISO()};
 if(p && p.date) entry.startedDate = p.date;
-if(p && p.notes) entry.notes = p.notes;
-return entry;
+  if(p && p.notes) entry.notes = p.notes;
+  const cover = p ? plantingClocheCover(bedOfPlanting(p), p).map(c=>Object.assign({}, c, {to:c.to||entry.clearedDate})) : [];
+  if(cover.length) entry.underCloche = cover;
+  return entry;
 }
 // History entries kept inside a bed, container or tray used to have no id of their own. Sync
 // merges nested items by id, so every id-less entry in one bed looked like "the same item" and
@@ -4814,7 +4822,7 @@ const featFallbackBg = o.type==='container' ? '#EFE7DA' : (o.type==='basket' ? '
 const featFallbackBorder = o.type==='container' ? 'var(--soil)' : (o.type==='basket' ? 'var(--mustard)' : 'var(--leaf-light)');
 const featBg = mapObjBackgroundCSS(showHatch, o.color, featFallbackBg, featFallbackBorder) + (o.round ? ' border-radius:50%;' : '') + (o.type==='cloche' ? ` background:${clocheFill(o)}; border:2px dashed ${o.color||'#435760'}; z-index:3;` + (clocheFix && clocheFix.id===o.id ? ' box-shadow:0 0 0 3px #2B3A40;' : '') : '');
 const featEligible = ((placingMode && (o.type==='container'||o.type==='basket')) || (trayPickMode && trayCanGoIn(o))) ? ' placeable' : '';
-html += `<div class="mapObj type-${o.type}${featEligible}" data-kind="feature" data-type="${o.type}" data-id="${o.id}" data-locked="${mapLockedNow(o)?1:0}" style="left:${left}px; top:${top}px; width:${w}px; height:${h}px; ${featBg}">
+html += `<div class="mapObj type-${o.type}${featEligible}${(o.type==='cloche'&&o.openToSoil)?' open':''}" data-kind="feature" data-type="${o.type}" data-id="${o.id}" data-locked="${mapLockedNow(o)?1:0}" style="left:${left}px; top:${top}px; width:${w}px; height:${h}px; ${featBg}">
 ${lockBadge}${overdueBadge}<span class="icon">${iconHTML}</span><span class="lbl">${escapeHTML(o.label||info.label)}</span></div>`;
 }
 }
@@ -4958,7 +4966,7 @@ if(ev.pointerId!==pointerId) return;
 document.removeEventListener('pointerup', onLockedUp);
 document.removeEventListener('pointercancel', onLockedUp);
 if(ev.type==='pointercancel') return;
-if(!clocheFix) handleMapTap(wrapEl, ev.clientX, ev.clientY, ()=> openObjectDetail(el.dataset.kind, el.dataset.id, el.dataset.type));
+if(!clocheFix){ const tx = ev.clientX, ty = ev.clientY; handleMapTap(wrapEl, tx, ty, ()=> openMapObjectAt(el, tx, ty)); }
 }
 document.addEventListener('pointerup', onLockedUp);
 document.addEventListener('pointercancel', onLockedUp);
@@ -5038,7 +5046,7 @@ else { newX = Math.min(Math.max(newX, tb.minX), tb.maxX-obj.w); newY = Math.min(
 await moveObject(el.dataset.kind, el.dataset.id, newX, newY);
 } else if(ev.type!=='pointercancel') {
 const wrapEl = document.getElementById('mapWrap');
-if(!clocheFix) handleMapTap(wrapEl, ev.clientX, ev.clientY, ()=> openObjectDetail(el.dataset.kind, el.dataset.id, el.dataset.type));
+if(!clocheFix){ const tx = ev.clientX, ty = ev.clientY; handleMapTap(wrapEl, tx, ty, ()=> openMapObjectAt(el, tx, ty)); }
 }
 }
 document.addEventListener('pointermove',onMove); document.addEventListener('pointerup',onUp);
@@ -5261,7 +5269,8 @@ return subtractRects([b], p.cutouts).reduce((a,r)=>a+r.pw*r.ph, 0) < 0.0005;
 }
 // Cut out whatever is under the cloche where it now stands, as a new placement.
 async function clocheCover(f, since){
-f.placementId = uid(); f.placementSince = since || todayISO();
+  f.placementId = uid(); f.placementSince = since || todayISO();
+  if(f.openToSoil) return;   // open to the soil: what's under it keeps growing (see "Crops kept under an open cloche")
 for(const bed of bedsUnderCloche(f)){
 const local = clocheLocalRect(f, bed); if(!local) continue;
 let touched = false;
@@ -5309,7 +5318,116 @@ return result;
 // Moving a cloche again on the same day it was put down counts as adjusting where it sits: the spot it
 // leaves is given back. Only ground it has stood on into another day stays cut out.
 async function clocheGiveBackIfSameDay(f){
-if(f.placementId && f.placementSince===todayISO()) await clocheRestore(f);
+  if(f.placementId && f.placementSince===todayISO()) await clocheRestore(f);
+  else await clocheRecordCover(f);
+}
+
+// ---- Crops kept under an open cloche (Nov 2026) ----
+// A cloche open to the soil never cuts out what's under it: the crops keep growing, and each one keeps
+// a note of when it was covered - shown on the crop's own screen, carried into History when it's
+// finished, and marked in "Comparing varieties" so a cloched crop's early harvest isn't compared
+// unfairly with an uncovered one. While a cloche stands over a crop the note is worked out live (from
+// the later of when the cloche went down and when the crop was planted); when the cloche leaves -
+// moved on another day, turned, put into storage, removed, or given a base - it's written onto the crop.
+function laterISO(a, b){ return !a ? (b||null) : (!b ? a : (a > b ? a : b)); }
+function clocheCoverFraction(f, bed, p){
+  const local = clocheLocalRect(f, bed), box = plantingBox(p);
+  if(!local || !box || !(box.pw*box.ph > 0)) return 0;
+  const i = rectIntersect(box, local);
+  return i ? (i.pw*i.ph)/(box.pw*box.ph) : 0;
+}
+function liveClocheCover(bed, p){
+  if(!bed || !p || !p.active || clocheExemptPlanting(p) || !plantingBox(p)) return [];
+  return clochesOverBed(bed).filter(f=>f.openToSoil).map(f=>({f, frac:clocheCoverFraction(f, bed, p)}))
+    .filter(x=>x.frac > 0.001)
+    .map(({f, frac})=>({clocheId:f.id, label:f.label||'Cloche', from:laterISO(f.placementSince, p.date), to:null, part:frac < 0.95}));
+}
+function plantingClocheCover(bed, p){ return [...((p && p.underCloche)||[]), ...liveClocheCover(bed, p)]; }
+function bedOfPlanting(p){ return STATE.beds.find(b=>(b.plantings||[]).includes(p)) || null; }
+async function clocheRecordCover(f){
+  if(!f || !f.openToSoil || f.offPlot) return;
+  const today = todayISO();
+  for(const bed of bedsUnderCloche(f)){
+    let touched = false;
+    for(const p of (bed.plantings||[])){
+      const live = liveClocheCover(bed, p).find(c=>c.clocheId===f.id);
+      if(!live || !live.from || live.from >= today) continue;   // covered only today: just adjusting
+      p.underCloche = (p.underCloche||[]).concat([Object.assign({id:uid(), clocheId:f.id, label:live.label, from:live.from, to:today}, live.part?{part:true}:{})]);
+      touched = true;
+    }
+    if(touched) await put('beds', bed);
+  }
+}
+function clocheCoverText(c){
+  const dl = d=>{ const s = dayLabel(d); return /^(Today|Yesterday)$/.test(s) ? s.toLowerCase() : s; };
+  const when = c.to ? `${dl(c.from)} – ${dl(c.to)}` : `since ${dl(c.from)}`;
+  return `${c.part?'Partly under':'Under'} ${escapeHTML(c.label||'a cloche')}, ${when}`;
+}
+// Giving a cloche a base, or taking it away. Taking it away counts from when the cloche went down, as if
+// it had been open all along: anything it cut out comes back. Giving it a base cuts from today.
+async function setClocheBase(f, hasBase){
+  const wantOpen = !hasBase;
+  if(wantOpen === !!f.openToSoil) return;
+  if(f.offPlot){ f.openToSoil = wantOpen; await put('features', f); await afterChange(); return; }
+  if(wantOpen){
+    const res = await clocheRestore(f);
+    f.openToSoil = true;
+    await put('features', f); await afterChange();
+    toast(res.crops ? `Open to the soil — ${res.crops} crop${res.crops===1?'':'s'} given back, counted as covered since ${dayLabel(f.placementSince)}` : 'Open to the soil');
+  } else {
+    await clocheRecordCover(f);
+    f.openToSoil = false;
+    await clocheCover(f);
+    await put('features', f); await afterChange();
+    toast('Has a base — the ground under it is cut out from today');
+  }
+}
+// The crop growing at a spot (bed-local metres), for a tap that lands on an open cloche.
+function cropAtBedSpot(bed, lx, ly){
+  let best = null, bestArea = Infinity;
+  for(const p of (bed.plantings||[])){
+    if(!p.active || clocheExemptPlanting(p)) continue;
+    const b = plantingBox(p); if(!b) continue;
+    if(lx < b.px || lx > b.px+b.pw || ly < b.py || ly > b.py+b.ph) continue;
+    if((p.cutouts||[]).some(c=>lx >= c.px && lx <= c.px+c.pw && ly >= c.py && ly <= c.py+c.ph)) continue;
+    const a = b.pw*b.ph; if(a < bestArea){ best = p; bestArea = a; }
+  }
+  return best;
+}
+function pointInEl(el, x, y){ if(!el) return false; const r = el.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; }
+// A tap on the plot map. On a cloche open to the soil the crop comes first: a tap where a crop grows
+// opens that crop; its name tag, or anywhere with no crop under it, opens the cloche.
+function openMapObjectAt(el, x, y){
+  const f = el.dataset.kind==='feature' && el.dataset.type==='cloche' ? featureById(el.dataset.id) : null;
+  const r = el.getBoundingClientRect();
+  // Zoomed out, a cloche is only a few pixels across and its name tag fills it - then the crop wins,
+  // and the cloche is one tap away from the crop's screen (or zoom in and tap its name).
+  const tagCounts = r.width >= 60 && r.height >= 36;
+  if(f && f.openToSoil && !f.offPlot && !(tagCounts && pointInEl(el.querySelector('.lbl'), x, y))){
+    const mx = f.x + f.w*Math.min(1, Math.max(0, (x-r.left)/r.width));
+    const my = f.y + f.h*Math.min(1, Math.max(0, (y-r.top)/r.height));
+    for(const bed of bedsUnderCloche(f)){
+      if(mx < bed.x || mx > bed.x+bed.w || my < bed.y || my > bed.y+bed.h) continue;
+      const p = cropAtBedSpot(bed, mx-bed.x, my-bed.y);
+      if(p){ openPlantingInfo(bed.id, p.id); return; }
+    }
+  }
+  openObjectDetail(el.dataset.kind, el.dataset.id, el.dataset.type);
+}
+// The same on a bed's own picture, where the cloche is drawn over just this bed's part of it.
+function openClocheOverlayAt(f, bed, c, x, y, anchor){
+  if(f.openToSoil && !pointInEl(c.querySelector('.cloche-tag'), x, y)){
+    const local = clocheLocalRect(f, bed);
+    if(local){
+      const r = c.getBoundingClientRect();
+      let fx = Math.min(1, Math.max(0, (x-r.left)/r.width)), fy = Math.min(1, Math.max(0, (y-r.top)/r.height));
+      if(anchor && anchor.x==='right') fx = 1-fx;
+      if(anchor && anchor.y==='bottom') fy = 1-fy;
+      const p = cropAtBedSpot(bed, local.px + local.pw*fx, local.py + local.ph*fy);
+      if(p){ openPlantingInfo(bed.id, p.id); return; }
+    }
+  }
+  openStructureDetail(f);
 }
 // On loading, give back any of today's patches a cloche has already moved on from (covers changes
 // made by an older version, or on another device). Returns true if anything changed.
@@ -5429,7 +5547,7 @@ toast(`${f.label} placed`);
 const makeNew = ()=>{
 const n = STATE.features.filter(f=>f.type==='cloche').length + 1;
 const [w,h] = DEFAULT_SIZE.cloche;
-doPlace({id:uid(), type:'cloche', label:`Cloche ${n}`, w, h, locked:false, openToSoil:false, turned:false, createdBy:who()});
+doPlace({id:uid(), type:'cloche', label:`Cloche ${n}`, w, h, locked:false, openToSoil:true, turned:false, createdBy:who()});
 };
 if(!stored.length){ makeNew(); return; }
 openModal(`<h3>Which cloche?</h3>${stored.map(f=>`<button class="btn secondary" data-putback="${f.id}" style="display:block; width:100%; margin-bottom:8px; text-align:left;">Put back ${escapeHTML(f.label||'Cloche')}<span class="tiny-muted" style="display:block; font-weight:normal;">${clocheSizeText(f)}${f.lastOn?` · last on ${escapeHTML(f.lastOn)}`:''}</span></button>`).join('')}<button class="btn" id="mNewCloche" style="width:100%;">A new cloche</button>`);
@@ -5454,8 +5572,8 @@ return `<div class="toggle-row"><span>${f.locked?'Locked':'Unlocked'}<br><span c
 function clocheBottomHTML(f){
 return `<div class="row-heading" style="margin-top:18px; padding-top:10px; border-top:1.5px solid var(--line);">The cloche itself</div>
 ${f.offPlot ? '' : `<div class="btn-row" style="margin:8px 0 4px;"><button class="btn small secondary" id="mClocheTurn">↻ Turn</button><button class="btn small secondary" id="mClocheWrong">Put in the wrong place?</button></div>
-<p class="tiny-muted" style="margin:0 0 8px;">${f.locked?'Unlock to drag or turn it. ':''}Whatever it lands on is cut out; where it was is left as free space.</p>`}
-<div class="toggle-row"><span>Open to the soil<br><span class="tiny-muted">crops can be planted in the ground under it</span></span><label class="switch"><input type="checkbox" id="mClocheSoil" ${f.openToSoil?'checked':''}><span class="slider"></span></label></div>
+<p class="tiny-muted" style="margin:0 0 8px;">${f.locked?'Unlock to drag or turn it. ':''}${f.openToSoil?'Crops under it keep growing, with a note of when they were covered.':'Whatever it lands on is cut out; where it was is left as free space.'}</p>`}
+<div class="toggle-row"><span>Has a base<br><span class="tiny-muted">${f.openToSoil?'off: open to the soil — crops under it keep growing':'on: the ground under it is cut out'}</span></span><label class="switch"><input type="checkbox" id="mClocheBase" ${f.openToSoil?'':'checked'}><span class="slider"></span></label></div>
 ${f.offPlot ? '' : `<div class="btn-row" style="margin:6px 0 4px;"><button class="btn small secondary" id="mClocheOff">Put into storage</button></div>`}`;
 }
 // Into storage: off the map but kept, name, size, colour and all, to put back next season.
@@ -5494,15 +5612,15 @@ if(await turnClocheInPlace(f, false)) reopen();
 });
 const wrongEl = document.getElementById('mClocheWrong');
 if(wrongEl) wrongEl.addEventListener('click', ()=> startClocheFix(f));
-const soilEl = document.getElementById('mClocheSoil');
-if(soilEl) soilEl.addEventListener('change', async ()=>{ f.openToSoil = soilEl.checked; await put('features', f); await afterChange(); });
+  const baseEl = document.getElementById('mClocheBase');
+  if(baseEl) baseEl.addEventListener('change', async ()=>{ await setClocheBase(f, baseEl.checked); reopen(); });
 const offEl = document.getElementById('mClocheOff');
 if(offEl) offEl.addEventListener('click', ()=> storeCloche(f, reopen));
 const bringEl = document.getElementById('mBringIn');
 if(bringEl) bringEl.addEventListener('click', ()=> openBringTraysIn(f.id));
 }
 // The cloche's own colour, see-through so the bed shows under it; the old grey-blue if none is set.
-function clocheFill(f){ return (f.color && /^#[0-9a-fA-F]{6}$/.test(f.color)) ? f.color+'99' : 'rgba(206,224,233,0.62)'; }
+function clocheFill(f){ const open = !!f.openToSoil; return (f.color && /^#[0-9a-fA-F]{6}$/.test(f.color)) ? f.color+(open?'40':'99') : (open?'rgba(206,224,233,0.28)':'rgba(206,224,233,0.62)'); }
 // On the bed's own picture an unlocked cloche can be dragged just as on the plot (a tap still opens
 // it). It stays touching this bed; to take it right off the bed, use the plot view.
 function wireClocheOverlayDrag(c, bed, ppm, anchor){
@@ -5525,7 +5643,7 @@ c.style.left = (l0+dx)+'px'; c.style.top = (t0+dy)+'px'; c.style.opacity = '0.85
 const up = async (ev)=>{
 document.removeEventListener('pointermove', mv); document.removeEventListener('pointerup', up); document.removeEventListener('pointercancel', up);
 if(ev.type==='pointercancel') return;
-if(!moved){ openStructureDetail(f); return; }
+if(!moved){ openClocheOverlayAt(f, bed, c, ev.clientX, ev.clientY, anchor); return; }
 let dxm = (parseFloat(c.style.left)-l0)/ppm, dym = (parseFloat(c.style.top)-t0)/ppm;
 if(anchor && anchor.x==='right') dxm = -dxm;
 if(anchor && anchor.y==='bottom') dym = -dym;
@@ -5571,7 +5689,7 @@ out += stillUnder
 for(const f of clochesOverBed(bed)){
 const local = clocheLocalRect(f, bed); if(!local) continue;
 const r = toPx(local);
-out += `<div class="cloche-over" data-clocheover="${f.id}" style="left:${r.l}px; top:${r.t}px; width:${r.w}px; height:${r.h}px; background:${clocheFill(f)}; border-color:${f.color||'#435760'};">${escapeHTML(f.label||'Cloche')}${f.locked?' 🔒':''}</div>`;
+out += `<div class="cloche-over${f.openToSoil?' open':''}" data-clocheover="${f.id}" style="left:${r.l}px; top:${r.t}px; width:${r.w}px; height:${r.h}px; background:${clocheFill(f)}; border-color:${f.color||'#435760'};"><span class="cloche-tag">${escapeHTML(f.label||'Cloche')}${f.locked?' 🔒':''}</span></div>`;
 }
 return out;
 }
@@ -6736,6 +6854,7 @@ openModal(`<button class="back-link" id="mBack">&larr; Back to ${escapeHTML(name
 ${isNonGrowing?'':`<div class="planting-row"><span class="pname">Quantity</span><input type="number" onfocus="this.select()" class="inline-edit" id="mEditQty" value="${p.quantity||1}" min="1"></div>`}
 ${p.harvestDue?`<div class="planting-row"><span class="pname">Expected harvest</span><span class="pdate">${dayLabel(p.harvestDue)}</span></div>`:''}
 ${p.by?`<div class="planting-row"><span class="pname">${isNonGrowing?'Created by':'Planted by'}</span><span class="pdate">${escapeHTML(p.by)}</span></div>`:''}
+    ${isNonGrowing?'':plantingClocheCover(kind==='beds'?bed:null, p).map(c=>`<div class="planting-row"${!c.to&&c.clocheId?` data-clochelink="${c.clocheId}" style="cursor:pointer;"`:''}><span class="pname">Cloche</span><span class="pdate">${clocheCoverText(c)}${!c.to?' &rsaquo;':''}</span></div>`).join('')}
 ${isFallow?`<div class="planting-row"><span class="pname">Notes</span><input type="text" class="inline-edit" id="mEditNotes" placeholder="e.g. covered with cardboard, or left bare" value="${escapeAttr(p.notes||'')}"></div>`:''}
 ${isNonGrowing?'':treatmentsSectionHTML(bed,kind, p.id, undefined, {cropName: crop&&crop.name})}
 <div class="btn-row">
@@ -6777,6 +6896,7 @@ wireTreatmentRows(bed,kind, ()=>openPlantingInfo(bedId, plantingId, kind), crop,
 document.getElementById('mHarvest').addEventListener('click', ()=>startHarvestFlow({kind:'planting', bed, planting:p, crop, plantableKind:kind}));
 }
 document.getElementById('mEditP').addEventListener('click', ()=>openEditPlanting(bedId, plantingId, kind));
+modalContent.querySelectorAll('[data-clochelink]').forEach(r=>r.addEventListener('click', ()=>{ const f = featureById(r.dataset.clochelink); if(f) openStructureDetail(f); }));
 }
 function openEditTrayDetails(trayId){
 const tray = STATE.trays.find(t=>t.id===trayId); if(!tray) return;
@@ -8428,7 +8548,8 @@ source:ctx.kind, locationLabel: ctx.kind==='tray'?ctx.tray.location:(ctx.kind===
 treeId: ctx.kind==='tree'?ctx.feature.id:undefined,
 bedId: (ctx.kind==='planting' && STATE.beds.some(b=>b.id===ctx.bed.id)) ? ctx.bed.id : undefined,
 plantedDate, method, area, weatherSummary, dueDateDiff, partial:isPartial, amount,
-harvestDate: todayISO(), rating:chosen, notes, treatments:bedTreatments, weather:wx, by:who() };
+harvestDate: todayISO(), rating:chosen, notes, treatments:bedTreatments, weather:wx, by:who(),
+      underCloche: (()=>{ if(ctx.kind!=='planting') return undefined; const cv = plantingClocheCover(bedOfPlanting(ctx.planting), ctx.planting).map(c=>Object.assign({}, c, {to:c.to||todayISO()})); return cv.length ? cv : undefined; })() };
 await put('harvests', rec);
 if(someFinished){
 ctx.planting.quantity = Math.max(1, (ctx.planting.quantity||1) - finishedCount);
@@ -9029,8 +9150,8 @@ let historyCropTerm = '';
 let historyBedTerm = '';
 function gatherRemovedHistory(){
 const removed = [];
-for(const bed of STATE.beds) for(const h of (bed.history||[])) removed.push({id:h.id?'rm-'+h.id:'rm-'+bed.id+'-'+h.clearedDate+'-'+h.cropName, entryId:h.id, cropName:h.cropName, family:h.family, locationLabel:bed.name, harvestDate:h.clearedDate, reason:h.reason, startedDate:h.startedDate, removed:true, approx:h.approx, sourceKind:'beds', sourceId:bed.id});
-for(const feat of STATE.features) for(const h of (feat.history||[])) removed.push({id:h.id?'rm-'+h.id:'rm-'+feat.id+'-'+h.clearedDate+'-'+h.cropName, entryId:h.id, cropName:h.cropName, family:h.family, locationLabel:feat.label, harvestDate:h.clearedDate, reason:h.reason, startedDate:h.startedDate, removed:true, approx:h.approx, sourceKind:'features', sourceId:feat.id});
+for(const bed of STATE.beds) for(const h of (bed.history||[])) removed.push({id:h.id?'rm-'+h.id:'rm-'+bed.id+'-'+h.clearedDate+'-'+h.cropName, entryId:h.id, cropName:h.cropName, family:h.family, locationLabel:bed.name, harvestDate:h.clearedDate, reason:h.reason, startedDate:h.startedDate, removed:true, approx:h.approx, underCloche:h.underCloche, sourceKind:'beds', sourceId:bed.id});
+for(const feat of STATE.features) for(const h of (feat.history||[])) removed.push({id:h.id?'rm-'+h.id:'rm-'+feat.id+'-'+h.clearedDate+'-'+h.cropName, entryId:h.id, cropName:h.cropName, family:h.family, locationLabel:feat.label, harvestDate:h.clearedDate, reason:h.reason, startedDate:h.startedDate, removed:true, approx:h.approx, underCloche:h.underCloche, sourceKind:'features', sourceId:feat.id});
 for(const h of (STATE.settings.unplacedHistory||[])) removed.push({id:'up-'+h.id, unplacedId:h.id, cropName:h.cropName, family:h.family, locationLabel:'Not sure which bed', harvestDate:h.clearedDate, reason:h.reason, startedDate:h.startedDate, removed:true, approx:true, unplaced:true, by:h.by, sourceKind:'unplaced'});
 return removed;
 }
@@ -9295,8 +9416,13 @@ const pl = plantings[k] = plantings[k] || {kg:0, area:null};
 pl.kg += toKg(h.amount.weight);
 if(h.area) pl.area = h.area;
 }
-const ps = Object.values(plantings);
-g.nWeighed = ps.length;
+    const ps = Object.values(plantings);
+    // Growings that spent time under a cloche, so an early cloched crop isn't read as the variety itself.
+    const growKey = h => vcPlantingKey(h.cropName, h.locationLabel, h.plantedDate || h.startedDate || ('h'+String(h.harvestDate||'').slice(0,4)));
+    const allGrowings = new Set([...g.harvests, ...g.failures].map(growKey));
+    const cloched = new Set([...g.harvests, ...g.failures].filter(h=>h.underCloche && h.underCloche.length).map(growKey));
+    g.nGrowings = allGrowings.size; g.nCloched = cloched.size;
+    g.nWeighed = ps.length;
 g.kgPerGrowing = ps.length ? ps.reduce((a,x)=>a+x.kg,0)/ps.length : null;
 const withArea = ps.filter(x=>x.area>0);
 g.kgPerM2 = withArea.length ? withArea.reduce((a,x)=>a+x.kg/x.area,0)/withArea.length : null;
@@ -9332,6 +9458,7 @@ const f = g.failures[0];
 lines.push(`<span class="vr-fail">${g.failures.length} failed</span>` + (g.failures.length===1 ? ` &mdash; removed ${dayLabel(f.harvestDate)}${f.reason?', '+escapeHTML(f.reason):''}` : ''));
 }
 if(g.split) lines.push(g.split.map(x=>`${escapeHTML(x.n)} ${x.a}%`).join(' &middot; ') + ' &mdash; you rated this one differently');
+  if(g.nCloched) lines.push(`<span class="vr-cl">${ICON_CLOCHE}</span> ${g.nCloched===g.nGrowings ? (g.nGrowings===1?'Spent time under a cloche':`All ${g.nGrowings} growings spent time under a cloche`) : `${g.nCloched} of ${g.nGrowings} growings spent time under a cloche`}`);
 const chips = g.perYear.length>1 || g.failures.length || g.perYear.some(y=>y.avg==null)
 ? `<div class="vr-yrs">${g.perYear.map(y=>`<span class="vr-yr">${y.year} &middot; ${y.avg!=null?y.avg+'%':(y.failed?'failed':'no rating')}${y.avg!=null&&y.failed?` + ${y.failed} failed`:''}</span>`).join('')}</div>` : '';
 return lines.join('<br>') + chips;
@@ -9339,7 +9466,7 @@ return lines.join('<br>') + chips;
 function varietyRowHTML(g, o){
 o = o || {};
 const label = g.label || 'No variety named';
-return `<details class="vr${o.selected?' sel':''}"><summary><span class="vr-nm">${escapeHTML(label)}</span><span class="vr-bar"><i class="${g.seasons>1?'':'thin'}" style="width:${g.avg!=null?g.avg:0}%"></i></span><span class="vr-pct">${o.approx?'\u2248':''}${g.avg!=null?g.avg+'%':'\u2013'}</span></summary><div class="vr-det">${varietyDetailHTML(g)}${o.extra||''}</div></details>`;
+return `<details class="vr${o.selected?' sel':''}"><summary><span class="vr-nm">${escapeHTML(label)}${g.nCloched?`<span class="vr-cl" title="spent time under a cloche">${ICON_CLOCHE}</span>`:''}</span><span class="vr-bar"><i class="${g.seasons>1?'':'thin'}" style="width:${g.avg!=null?g.avg:0}%"></i></span><span class="vr-pct">${o.approx?'\u2248':''}${g.avg!=null?g.avg+'%':'\u2013'}</span></summary><div class="vr-det">${varietyDetailHTML(g)}${o.extra||''}</div></details>`;
 }
 // Best first, but anything within about 5 points of the top of its group is treated as level (sorted
 // A-Z, marked with a tilde) so a one-point gap never decides an order.
@@ -9665,6 +9792,7 @@ ${h.plantedDate?`<div class="planting-row"><span class="pname">Planted</span><sp
 ${h.method?`<div class="planting-row"><span class="pname">Method</span><span class="pdate">${escapeHTML(h.method)}</span></div>`:''}
 <div class="planting-row"><span class="pname">Where</span><span class="pdate">${escapeHTML(h.locationLabel||'')}</span></div>
 ${h.area?`<div class="planting-row"><span class="pname">Area</span><span class="pdate">${h.area}m&sup2;</span></div>`:''}
+    ${(h.underCloche||[]).map(c=>`<div class="planting-row"><span class="pname">Cloche</span><span class="pdate">${clocheCoverText(c)}</span></div>`).join('')}
 <div class="planting-row"><span class="pname">Rating</span><span class="pdate">${h.rating}/10</span></div>
 ${h.amount?`<div class="planting-row"><span class="pname">Amount</span><span class="pdate">${escapeHTML(formatAmount(h.amount))}</span></div>`:''}
 ${h.notes?`<div class="planting-row"><span class="pname">Notes</span><span class="pdate">${escapeHTML(h.notes)}</span></div>`:''}
@@ -10187,6 +10315,7 @@ ${fromBefore?`<p class="tiny-muted" style="margin-top:-6px;">Added from before</
 <div class="planting-row"><span class="pname">${fromBefore?'Roughly when':'Removed'}</span><span class="pdate">${h.approx?'~':''}${dayLabel(h.harvestDate)}</span></div>
 <div class="planting-row"><span class="pname">Where</span><span class="pdate">${escapeHTML(h.locationLabel||'')}</span></div>
 ${h.family?`<div class="planting-row"><span class="pname">Family</span><span class="pdate">${escapeHTML(h.family)}</span></div>`:''}
+    ${(h.underCloche||[]).map(c=>`<div class="planting-row"><span class="pname">Cloche</span><span class="pdate">${clocheCoverText(c)}</span></div>`).join('')}
 ${h.reason?`<div class="planting-row"><span class="pname">${fromBefore?'Problem':'Notes'}</span><span class="pdate">${escapeHTML(h.reason)}</span></div>`:'<p class="tiny-muted">No notes were added for this one.</p>'}
 ${fromBefore?'<button class="btn secondary" id="mEditRemoved" style="margin-top:14px;">Edit</button>':''}
 <button class="btn danger" id="mDelRemoved" style="margin-top:24px;">Delete this record</button>`, true);
