@@ -347,7 +347,14 @@ window.loadSupabaseLib = (function(){
   /* Groups a row's name+date so they wrap together, and its buttons so two buttons never
      split across lines from each other — whichever group runs out of room wraps as a whole,
      so Delete and the second action always land in the same place relative to each other. */
-  .planting-row .prow-main{flex:1 1 140px; min-width:0; display:flex; flex-wrap:wrap; align-items:baseline; column-gap:8px; row-gap:2px;}
+  .planting-row .prow-main{flex:1 1 140px; min-width:0; display:flex; flex-direction:column; row-gap:2px;}
+.tray-row{display:grid; grid-template-columns:auto 36px minmax(0,1fr) auto; column-gap:8px; row-gap:4px; align-items:center;}
+.tray-row .tray-num{font-weight:600; font-size:15.5px;}
+.tray-row .tray-status .nw{white-space:nowrap;}
+.tray-row .btn{white-space:nowrap;}
+.tray-row .pname.tray-crop{grid-column:2 / -1; cursor:pointer;}
+.tray-row .prow-actions{margin-left:0; align-items:center;}
+.tray-lvl{opacity:0.75; white-space:nowrap;}
   .planting-row .prow-actions{display:flex; gap:8px; flex-shrink:0; margin-left:auto;}
   /* Scoped to the tray-list screen only, so this doesn't shrink the same row styles elsewhere
      (task lists, bed crop lists) that still want their normal size. */
@@ -972,7 +979,7 @@ const DB_NAME='plotbook4', DB_VERSION=6; let db;
 // Bumped by hand on each delivered build so Setup can show which one is actually running -
 // there's no build pipeline here to generate this automatically. Format: the date it was put
 // together, plus a same-day counter for more than one delivery in a day.
-const APP_VERSION = '2026.11.18.1';
+const APP_VERSION = '2026.11.26.1';
 // Shared sync backend, set up once by the app's own developer - not something any user of the
 // app ever needs to see or enter. Every "Turn on sharing" tap connects here automatically.
 const SHARED_SYNC_URL = 'https://yhlmrarektsjrfardrkc.supabase.co';
@@ -7844,28 +7851,31 @@ function openStructureDetail(feat, highlightTrayId){
   const levelOf = (t)=>{ if(!multiTier) return ''; const tt = tiers.find(x=>x.id===trayTierId(t)); return tt ? tt.label : ''; };
   const withLevel = (t, txt)=>{ const l = levelOf(t); return l ? (txt ? `${txt} · ${escapeHTML(l)}` : escapeHTML(l)) : txt; };
   const trayRowHTML = (t)=>{
-    const numTag = t.number!=null ? ` #${t.number}` : '';
-    if(trayIsEmpty(t)){
-      return `<div class="planting-row"><div class="prow-main"><span class="pname" style="opacity:0.85;">Empty tray${numTag}</span>${levelOf(t)?`<span class="pdate">${withLevel(t,'')}</span>`:''}</div>
-        <div class="prow-actions"><button class="btn small danger" data-deltray="${t.id}">Delete</button>
-        <button class="btn small" data-sowinto="${t.id}">Sow into it</button></div></div>`;
-    }
-    if(t.plantings.length===1){
-      const p = t.plantings[0]; const c = cropById(p.cropId);
-      const potOnDue = c && c.sowToPotOn && !p.stayInPlace ? addDays(p.sownDate, c.sowToPotOn) : null;
-      return `<div class="planting-row"><span class="fam-dot" style="background:${c?cropColor(c):'#8a8a7a'};"></span>
-        <div class="prow-main"><span class="pname" style="cursor:pointer;" data-info="${t.id}">${(c && c.name)?escapeHTML(c.name):'Something'}${numTag}</span>
-        <span class="pdate">${withLevel(t, potOnDue?('plant out '+dayLabel(potOnDue)):(p.stayInPlace?'staying here':''))}</span></div>
-        <div class="prow-actions"><button class="btn small danger" data-deltray="${t.id}">Delete</button>
-        ${p.stayInPlace?'':`<button class="btn small" data-move="${t.id}">Plant out</button>`}</div></div>`;
-    }
-    // Several crops sharing one tray — one summary row; tap in to see and act on each separately.
-    return `<div class="planting-row"><span class="fam-dot" style="background:#8a8a7a;"></span>
-      <div class="prow-main"><span class="pname" style="cursor:pointer;" data-info="${t.id}">${escapeHTML(trayLabelText(t))}${numTag}</span>
-      <span class="pdate">${withLevel(t, t.plantings.length+' varieties')}</span></div>
-      <div class="prow-actions"><button class="btn small danger" data-deltray="${t.id}">Delete</button>
-      <button class="btn small" data-info="${t.id}">Open</button></div></div>`;
-  };
+  // Two lines per tray, the same for every kind of row: number, staging level and status (if any),
+  // then buttons, on the first; what's in the tray on the second, using the full width.
+  // A plant-out date rides on the Plant out button itself, so the first line stays short.
+  const lvl = levelOf(t);
+  const row = (dot, status, name, actions, empty)=> `<div class="planting-row tray-row">${dot}${numTag}
+    <span class="pdate tray-status">${lvl?`<span class="nw tray-lvl">${escapeHTML(lvl)}</span>`:''}${status?`${lvl?' ':''}<span class="nw">${lvl?'· ':''}${status}</span>`:''}</span>
+    <div class="prow-actions">${actions}</div>
+    <span class="pname tray-crop"${empty?' style="opacity:0.7; cursor:default;"':` data-info="${t.id}"`}>${name}</span></div>`;
+  const dot = (col)=> `<span class="fam-dot" style="background:${col};${col?'':'visibility:hidden;'}"></span>`;
+  const numTag = `<span class="tray-num">${t.number!=null ? '#'+t.number : ''}</span>`;
+  const del = `<button class="btn small danger" data-deltray="${t.id}">Delete</button>`;
+  if(trayIsEmpty(t)){
+    return row(dot(''), '', 'Empty tray', `${del}<button class="btn small" data-sowinto="${t.id}">Sow into it</button>`, true);
+  }
+  if(t.plantings.length===1){
+    const p = t.plantings[0]; const c = cropById(p.cropId);
+    const potOnDue = c && c.sowToPotOn && !p.stayInPlace ? addDays(p.sownDate, c.sowToPotOn) : null;
+    return row(dot(c?cropColor(c):'#8a8a7a'), p.stayInPlace?'Staying':'',
+      (c && c.name)?escapeHTML(c.name):'Something',
+      `${del}${p.stayInPlace?'':`<button class="btn small" data-move="${t.id}" style="line-height:1.15; flex-direction:column; padding-top:3px; padding-bottom:3px;">Plant out${potOnDue?`<span style="display:block; font-size:13.5px; font-weight:500;">${dayLabel(potOnDue)}</span>`:''}</button>`}`);
+  }
+  // Several crops sharing one tray — one summary row; tap in to see and act on each separately.
+  return row(dot('#8a8a7a'), '', escapeHTML(t.plantings.map(p=>{ const c=cropById(p.cropId); return (c&&c.name)||'Something'; }).join(', ')),
+    `${del}<button class="btn small" data-info="${t.id}">Open</button>`);
+};
   const growingRowsHTML = growingTrays.map(trayRowHTML).join('');
   // A handful of empty trays is still easy to scan individually; a long run of identical
   // blanks (the exact problem raised) collapses into one summary, expandable on tap.
@@ -8137,7 +8147,7 @@ function openTrayInfo(trayId){
     const potOnDue = c && c.sowToPotOn && !p.stayInPlace ? addDays(p.sownDate, c.sowToPotOn) : null;
     return `<div class="planting-row"><span class="fam-dot" style="background:${c?cropColor(c):'#8a8a7a'};"></span>
       <span class="pname" style="cursor:pointer;" data-pinfo="${p.id}">${(c && c.name)?escapeHTML(c.name):'Something'}${p.quantity?' &middot; '+p.quantity+' left':''}</span>
-      <span class="pdate">${potOnDue?('plant out '+dayLabel(potOnDue)):(p.stayInPlace?'staying here':'')}</span></div>`;
+      <span class="pdate">${potOnDue?('plant out '+dayLabel(potOnDue)):(p.stayInPlace?'staying':'')}</span></div>`;
   }).join('') || '<p class="muted">Nothing sown here yet.</p>';
   openModal(`<button class="back-link" id="mBack">&larr; Back</button><h3>${tray.name?escapeHTML(tray.name):(tray.number!=null?('Tray #'+tray.number):'Tray')}</h3>
     <div class="planting-row"><span class="pname">Where</span><span class="pdate">${escapeHTML(feat&&feat.label?feat.label:trayWhereLabel(tray))}${multiTier?(', '+escapeHTML((getTiers(feat).find(t=>t.id===(tray.tierId||getTiers(feat)[0].id))||{}).label||'')):''}${(tray.moves&&tray.moves.length)?` <span class="tiny-muted">· moved here ${dayLabel(tray.moves[tray.moves.length-1].date)}</span>`:''}</span><button class="btn small secondary" id="mMoveStruct" style="margin-left:8px;">Move to…</button></div>
