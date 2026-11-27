@@ -921,7 +921,7 @@ const DB_NAME='plotbook4', DB_VERSION=6; let db;
 // Bumped by hand on each delivered build so Setup can show which one is actually running -
 // there's no build pipeline here to generate this automatically. Format: the date it was put
 // together, plus a same-day counter for more than one delivery in a day.
-const APP_VERSION = '2026.11.27.1';
+const APP_VERSION = '2026.11.27.2';
 // Shared sync backend, set up once by the app's own developer - not something any user of the
 // app ever needs to see or enter. Every "Turn on sharing" tap connects here automatically.
 const SHARED_SYNC_URL = 'https://yhlmrarektsjrfardrkc.supabase.co';
@@ -2487,8 +2487,8 @@ let shownTiers = {}; // featId -> tierIds showing as rows on the structure scree
 // Which levels were last showing in each greenhouse/polytunnel is remembered on this device only
 // (a personal view, never synced or undone), and read back once when the app starts.
 let tierViewLoaded = false;
-function saveTierView(){ setMeta('tierView', {active:{...activeTier}, shown:JSON.parse(JSON.stringify(shownTiers))}).catch(()=>{}); }
-let traySortMode = {}; // featId -> 'num'|'date'|'az', transient (not persisted)
+function saveTierView(){ setMeta('tierView', {active:{...activeTier}, shown:JSON.parse(JSON.stringify(shownTiers)), sort:{...traySortMode}}).catch(()=>{}); }
+let traySortMode = {}; // featId -> 'num'|'date'|'az' - remembered on this device along with the levels (see saveTierView)
 let cropsSubTab = 'crops'; // 'crops'|'compost', transient (not persisted) - which half of the Crops tab is showing
 let autoJumpedTiers = new Set(); // featIds that have already had their first-open smart tier-jump applied this session
 function defaultShape(w,h){ return [{x:0,y:0},{x:w,y:0},{x:w,y:h},{x:0,y:h}]; }
@@ -2562,6 +2562,7 @@ const tv = await getMeta('tierView', null);
 if(tv && typeof tv==='object'){
 if(tv.active && typeof tv.active==='object') activeTier = {...tv.active};
 if(tv.shown && typeof tv.shown==='object') for(const k of Object.keys(tv.shown)) if(Array.isArray(tv.shown[k])) shownTiers[k] = tv.shown[k].slice();
+if(tv.sort && typeof tv.sort==='object') for(const k of Object.keys(tv.sort)) if(['num','date','az'].includes(tv.sort[k])) traySortMode[k] = tv.sort[k];
 }
 }
 STATE.settings.plotName = await getMeta('plotName','My Plot');
@@ -7814,7 +7815,7 @@ ${findTrayRowHTML}
 ${sortRowHTML}
 ${isCloche ? clocheBottomHTML(feat) : ''}
 <div class="btn-row"><button class="btn small secondary" id="mEdit">Edit ${escapeHTML(info.label.toLowerCase())}</button>${addTierBtnHTML}</div>`, true);
-modalContent.querySelectorAll('.sort-row [data-sort]').forEach(b=>b.addEventListener('click', ()=>{ traySortMode[feat.id]=b.dataset.sort; openStructureDetail(feat, highlightTrayId); }));
+modalContent.querySelectorAll('.sort-row [data-sort]').forEach(b=>b.addEventListener('click', ()=>{ traySortMode[feat.id]=b.dataset.sort; saveTierView(); openStructureDetail(feat, highlightTrayId); }));
 document.getElementById('mAddPot').addEventListener('click', ()=> pickTier(tid=> openAddContainer(feat, tid)));
 if(feat.type==='cloche') wireClocheControls(feat);
 const showAllEmptyBtn = document.getElementById('btnShowAllEmpty');
