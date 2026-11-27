@@ -921,7 +921,7 @@ const DB_NAME='plotbook4', DB_VERSION=6; let db;
 // Bumped by hand on each delivered build so Setup can show which one is actually running -
 // there's no build pipeline here to generate this automatically. Format: the date it was put
 // together, plus a same-day counter for more than one delivery in a day.
-const APP_VERSION = '2026.11.26.1';
+const APP_VERSION = '2026.11.27.1';
 // Shared sync backend, set up once by the app's own developer - not something any user of the
 // app ever needs to see or enter. Every "Turn on sharing" tap connects here automatically.
 const SHARED_SYNC_URL = 'https://yhlmrarektsjrfardrkc.supabase.co';
@@ -2482,8 +2482,12 @@ if(onCancel) onCancel();
 }
 let movingFeature = null;
 let outlineEditing = false;
-let activeTier = {}; // featId -> tierId, transient (not persisted) - the level last tapped, used when only one is wanted
-let shownTiers = {}; // featId -> tierIds showing as rows on the structure screen, transient (not persisted)
+let activeTier = {}; // featId -> tierId - the level last tapped, used when only one is wanted
+let shownTiers = {}; // featId -> tierIds showing as rows on the structure screen
+// Which levels were last showing in each greenhouse/polytunnel is remembered on this device only
+// (a personal view, never synced or undone), and read back once when the app starts.
+let tierViewLoaded = false;
+function saveTierView(){ setMeta('tierView', {active:{...activeTier}, shown:JSON.parse(JSON.stringify(shownTiers))}).catch(()=>{}); }
 let traySortMode = {}; // featId -> 'num'|'date'|'az', transient (not persisted)
 let cropsSubTab = 'crops'; // 'crops'|'compost', transient (not persisted) - which half of the Crops tab is showing
 let autoJumpedTiers = new Set(); // featIds that have already had their first-open smart tier-jump applied this session
@@ -2552,6 +2556,14 @@ STATE.planningItems = await getAll('planningItems');
 STATE.planningChanges = await getAll('planningChanges');
 STATE.notes = await getAll('notes');
 STATE.costs = await getAll('costs');
+if(!tierViewLoaded){
+tierViewLoaded = true;
+const tv = await getMeta('tierView', null);
+if(tv && typeof tv==='object'){
+if(tv.active && typeof tv.active==='object') activeTier = {...tv.active};
+if(tv.shown && typeof tv.shown==='object') for(const k of Object.keys(tv.shown)) if(Array.isArray(tv.shown[k])) shownTiers[k] = tv.shown[k].slice();
+}
+}
 STATE.settings.plotName = await getMeta('plotName','My Plot');
 STATE.settings.plotWidthM = await getMeta('plotWidthM', 10);
 STATE.settings.plotDepthM = await getMeta('plotDepthM', 6);
@@ -7713,7 +7725,7 @@ const pickTier = (go)=>{
 if(shownRows.length===1){ go(shownRows[0].tier.id); return; }
 openModal(`<button class="back-link" id="mBack">&larr; Back</button><h3>On which level?</h3>${shownRows.map(r=>`<button class="btn secondary" data-pick="${r.tier.id}" style="display:block; width:100%; margin-bottom:8px;">${escapeHTML(r.tier.label)}</button>`).join('')}`);
 document.getElementById('mBack').addEventListener('click', ()=> openStructureDetail(feat));
-modalContent.querySelectorAll('[data-pick]').forEach(b=>b.addEventListener('click', ()=>{ activeTier[feat.id] = b.dataset.pick; go(b.dataset.pick); }));
+modalContent.querySelectorAll('[data-pick]').forEach(b=>b.addEventListener('click', ()=>{ activeTier[feat.id] = b.dataset.pick; saveTierView(); go(b.dataset.pick); }));
 };
 const listSource = tiers.length>1 ? everyTierTrays : allTrays;
 const sortMode = traySortMode[feat.id] || 'num';
@@ -7848,11 +7860,13 @@ const id = b.dataset.tier, list = shownTiers[feat.id];
 if(list.includes(id)){ if(list.length>1) shownTiers[feat.id] = list.filter(x=>x!==id); }
 else { list.push(id); activeTier[feat.id] = id; }
 if(!shownTiers[feat.id].includes(activeTier[feat.id])) activeTier[feat.id] = shownTiers[feat.id][0];
+saveTierView();
 openStructureDetail(feat);
 }));
 const showAllTiersBtn = document.getElementById('btnShowAllTiers');
 if(showAllTiersBtn) showAllTiersBtn.addEventListener('click', ()=>{
 shownTiers[feat.id] = shownTiers[feat.id].length===tiers.length ? [activeTier[feat.id]] : tiers.map(t=>t.id);
+saveTierView();
 openStructureDetail(feat);
 });
 document.getElementById('btnAddTier').addEventListener('click', ()=>{
@@ -7871,6 +7885,7 @@ feat.tiers = newTiers;
 await put('features', feat); await afterChange();
 activeTier[feat.id] = newTiers[newTiers.length-1].id;
 shownTiers[feat.id] = (shownTiers[feat.id]||[]).concat([activeTier[feat.id]]);
+saveTierView();
 openStructureDetail(feat);
 });
 });
@@ -7898,6 +7913,7 @@ feat.tiers = tiers.filter(t=>t.id!==tier.id);
 await put('features', feat);
 activeTier[feat.id] = feat.tiers[0] ? feat.tiers[0].id : 'ground';
 shownTiers[feat.id] = (shownTiers[feat.id]||[]).filter(id=>id!==tier.id);
+saveTierView();
 await afterChange();
 openStructureDetail(feat);
 }
