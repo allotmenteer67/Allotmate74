@@ -330,7 +330,7 @@ so Delete and the second action always land in the same place relative to each o
 .tray-row .tray-num{font-weight:600; font-size:15.5px;}
 .tray-row .tray-status .nw{white-space:nowrap;}
 .tray-row .btn{white-space:nowrap;}
-.tray-row .pname.tray-crop{grid-column:2 / -1; cursor:pointer;}
+.tray-row .pname.tray-crop{grid-column:2 / -1; cursor:pointer; font-size:19px !important;}
 .tray-row .prow-actions{margin-left:0; align-items:center;}
 .tray-lvl{opacity:0.75; white-space:nowrap;}
 .planting-row .prow-actions{display:flex; gap:8px; flex-shrink:0; margin-left:auto;}
@@ -921,7 +921,7 @@ const DB_NAME='plotbook4', DB_VERSION=6; let db;
 // Bumped by hand on each delivered build so Setup can show which one is actually running -
 // there's no build pipeline here to generate this automatically. Format: the date it was put
 // together, plus a same-day counter for more than one delivery in a day.
-const APP_VERSION = '2026.11.27.2';
+const APP_VERSION = '2026.11.27.3';
 // Shared sync backend, set up once by the app's own developer - not something any user of the
 // app ever needs to see or enter. Every "Turn on sharing" tap connects here automatically.
 const SHARED_SYNC_URL = 'https://yhlmrarektsjrfardrkc.supabase.co';
