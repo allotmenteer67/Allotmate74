@@ -921,7 +921,7 @@ const DB_NAME='plotbook4', DB_VERSION=6; let db;
 // Bumped by hand on each delivered build so Setup can show which one is actually running -
 // there's no build pipeline here to generate this automatically. Format: the date it was put
 // together, plus a same-day counter for more than one delivery in a day.
-const APP_VERSION = '2026.11.27.3';
+const APP_VERSION = '2026.11.29.1';
 // Shared sync backend, set up once by the app's own developer - not something any user of the
 // app ever needs to see or enter. Every "Turn on sharing" tap connects here automatically.
 const SHARED_SYNC_URL = 'https://yhlmrarektsjrfardrkc.supabase.co';
@@ -2459,6 +2459,7 @@ function cropColor(crop){ return (crop && crop.color) || (crop ? colorForCropNam
 /* ======================= STATE ======================= */
 let STATE = { crops:[], beds:[], features:[], trays:[], tasks:[], harvests:[], settings:{}, wishlist:[], planningItems:[], planningChanges:[], notes:[], costs:[] };
 let LAST_WEATHER = null;
+let LAST_WEATHER_AT = 0; // when LAST_WEATHER was fetched - see the resume check by fetchWeather
 // Cloude's own corrected feed — see fetchCorrectedForecast(). Null
 // whenever it's missing, stale, or unreachable; every read site treats
 // null the same as "not available" and falls back to LAST_WEATHER's own
@@ -3279,7 +3280,7 @@ const url = `https://api.open-meteo.com/v1/forecast?latitude=${STATE.settings.la
 const [res, corrected] = await Promise.all([fetch(url), fetchCorrectedForecast()]);
 if(!res.ok){ if(showErrors) toast(`Weather service error (${res.status})`); await renderOfflineWeatherAlerts(); return; }
 const data = await res.json();
-LAST_WEATHER = data; LAST_CORRECTED = corrected;
+LAST_WEATHER = data; LAST_CORRECTED = corrected; LAST_WEATHER_AT = Date.now();
 await processWeather(data);
 }catch(err){ if(showErrors) toast('Could not reach the weather service — check your connection'); await renderOfflineWeatherAlerts(); }
 }
@@ -3448,7 +3449,11 @@ const alerts=[];
 // Today, tomorrow and the day after, for the offline snapshot and the soil-temp strip - see
 // WEATHER_OFFLINE_CACHE_KEY above.
 const offlineSnapshotDays = [];
+const todayStr = todayISO();
 for(let i=0;i<days.length;i++){
+// Never warn about a day that's already gone (Open-Meteo starts at today, but this is the
+// last line of defence if the forecast ever arrives from before midnight).
+if(days[i] < todayStr) continue;
 // Cloude's corrected figures, when available for this date — rain
 // and wind feed straight into the severe-weather check below;
 // temperature stays as tmin[i] except inside the frost check itself,
@@ -3462,7 +3467,7 @@ const dayWind = cday?.wind!=null ? cday.wind*MPH_TO_KMH : wind[i];
 const correctedFrost = correctedFrostLikelyFor(days[i], thFrost);
 const frostLikely = correctedFrost!==null ? correctedFrost : (tmin[i]<=thFrost && frostConditionsLikely(codes[i], wind[i]));
 const severe = frostLikely || dayRain>=thRain || dayWind>=thWind || [95,96,99].includes(codes[i]);
-if(i<3){
+if(offlineSnapshotDays.length<3){
 offlineSnapshotDays.push({
 date: days[i],
 rain: Math.round(dayRain*10)/10,
@@ -3541,7 +3546,9 @@ return;
 const days=LAST_WEATHER.daily.time, tmin=LAST_WEATHER.daily.temperature_2m_min, tmax=LAST_WEATHER.daily.temperature_2m_max;
 const rain=LAST_WEATHER.daily.precipitation_sum, codes=LAST_WEATHER.daily.weathercode;
 let cards='';
+const todayStr = todayISO();
 for(let i=0;i<days.length;i++){
+if(days[i] < todayStr) continue; // a day that's already gone has no place in "this week"
 // Soil figure only comes from Cloude's corrected feed (no plain-Open-Meteo fallback exists
 // for it, unlike rain/wind/temperature above) and only covers the next couple of days, so a
 // later day in this 7-day strip simply won't show one - same "leave it out rather than guess"
@@ -3554,9 +3561,24 @@ const dayMax = cw?.temperature?.max ?? tmax[i], dayMin = cw?.temperature?.min ??
 cards += `<div class="wcard"><div class="d">${new Date(days[i]+'T00:00:00').toLocaleDateString('en-GB',{weekday:'short'})} ${new Date(days[i]+'T00:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short'})}</div>
 <div class="icon">${wIcon(codes[i])}</div><div class="t">${Math.round(dayMax)}&deg;/${Math.round(dayMin)}&deg;</div><div class="t muted">${Math.round(dayRain)}mm</div>${soilRange?`<div class="t muted">Soil ${soilRange}</div>`:''}</div>`;
 }
-openModal(`<h3>Weather this week</h3><div class="weather-strip">${cards}</div>`);
+if(!cards){ openModal(`<h3>Weather</h3><p class="empty-note">The last forecast is out of date and the weather service can't be reached just now.</p>`); return; }
+// An old forecast still in memory (the app couldn't refresh it) says when it's from, the same way
+// the offline warnings do, so it's never mistaken for a fresh one.
+const oldNote = Date.now()-LAST_WEATHER_AT > 3*60*60*1000 ? `<p class="muted" style="margin:8px 0 0;">Last checked ${new Date(LAST_WEATHER_AT).toLocaleString('en-GB',{weekday:'short',hour:'2-digit',minute:'2-digit'})} - couldn't refresh just now.</p>` : '';
+openModal(`<h3>Weather this week</h3><div class="weather-strip">${cards}</div>${oldNote}`);
 });
 window.addEventListener('online', ()=>{ fetchWeather(); toast('Back online'); });
+// Coming back to the app after it has sat in the background (on a phone it can be days) used to
+// leave the old warnings on screen - including ones for days already gone - until the 30-minute
+// refresh happened to come round. Now the weather is checked again straight away whenever the app
+// comes back after more than 30 minutes, or on a new day; offline, the saved snapshot (which only
+// ever shows today onwards, or nothing) replaces whatever was showing.
+document.addEventListener('visibilitychange', ()=>{
+if(document.visibilityState !== 'visible') return;
+const newDay = LAST_WEATHER && LAST_WEATHER.daily && LAST_WEATHER.daily.time[0] < todayISO();
+if(!newDay && Date.now()-LAST_WEATHER_AT < 30*60*1000) return;
+if(navigator.onLine) fetchWeather(); else renderOfflineWeatherAlerts();
+});
 // Signal can drop while the app's already open (walking into a dead patch of the allotment), not
 // just at launch - show the offline snapshot the moment that happens rather than leaving whatever
 // was on screen before, which may no longer be accurate.
